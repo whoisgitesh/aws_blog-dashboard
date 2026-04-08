@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="AWS Cloud News Dashboard with real-time updates from official AWS RSS feeds." />
+    <title>AWS Cloud News</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div class="bg-glow" aria-hidden="true"></div>
+    <header class="container header">
+      <div class="brand-mark" aria-hidden="true">
+        <span>☁</span>
+      </div>
+      <div>
+        <h1>AWS Cloud News</h1>
+        <p>Real-time Updates from Official Sources</p>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="filters-wrap">
+        <div id="filterTabs" class="filter-tabs" role="tablist" aria-label="News source filters"></div>
+      </section>
+      <section id="newsGrid" class="news-grid" aria-live="polite"></section>
+      <p id="emptyState" class="empty-state" hidden>No articles found for this source.</p>
+    </main>
+
+    <footer class="container footer">
+      <p id="lastUpdated">Last updated: --</p>
+    </footer>
+
+    <template id="cardTemplate">
+      <article class="news-card" role="link" tabindex="0">
+        <div class="card-top">
+          <span class="source-badge"></span>
+          <span class="external-icon" aria-hidden="true">↗</span>
+        </div>
+        <h2 class="card-title"></h2>
+        <p class="card-snippet"></p>
+        <time class="card-date"></time>
+      </article>
+    </template>
+
+    <script>
+      (() => {
+        const SOURCE_META = {
+          "AWS What's New": { short: "What's New", className: "source-whats-new" },
+          "AWS News Blog": { short: "News Blog", className: "source-news-blog" },
+          "AWS Architecture Blog": { short: "Architecture", className: "source-architecture" },
+          "AWS Security Blog": { short: "Security", className: "source-security" }
+        };
+
+        const state = {
+          activeSource: "All",
+          items: []
+        };
+
+        const filterTabs = document.getElementById("filterTabs");
+        const newsGrid = document.getElementById("newsGrid");
+        const emptyState = document.getElementById("emptyState");
+        const lastUpdatedEl = document.getElementById("lastUpdated");
+        const cardTemplate = document.getElementById("cardTemplate");
+
+        function createSkeletonCards(count = 9) {
+          newsGrid.innerHTML = "";
+          newsGrid.classList.remove("ready");
+          for (let i = 0; i < count; i += 1) {
+            const card = document.createElement("article");
+            card.className = "news-card skeleton-card";
+            card.innerHTML = `
+              <div class="skeleton skeleton-badge"></div>
+              <div class="skeleton skeleton-title"></div>
+              <div class="skeleton skeleton-line"></div>
+              <div class="skeleton skeleton-line short"></div>
+              <div class="skeleton skeleton-date"></div>
+            `;
+            newsGrid.appendChild(card);
+          }
+        }
+
+        function formatRelativeTime(dateInput) {
+          const date = new Date(dateInput);
+          if (Number.isNaN(date.getTime())) return "Recently";
+
+          const diffMs = Date.now() - date.getTime();
+          const diffMinutes = Math.floor(diffMs / (1000 * 60));
+          const diffHours = Math.floor(diffMinutes / 60);
+          const diffDays = Math.floor(diffHours / 24);
+
+          if (diffMinutes < 1) return "Just now";
+          if (diffMinutes < 60) return `${diffMinutes}m ago`;
+          if (diffHours < 24) return `${diffHours}h ago`;
+          if (diffDays < 30) return `${diffDays}d ago`;
+
+          const diffMonths = Math.floor(diffDays / 30);
+          if (diffMonths < 12) return `${diffMonths}mo ago`;
+
+          const diffYears = Math.floor(diffDays / 365);
+          return `${diffYears}y ago`;
+        }
+
+        function formatAbsoluteTime(dateInput) {
+          const date = new Date(dateInput);
+          if (Number.isNaN(date.getTime())) return "";
+          return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+        }
+
+        function formatLastUpdated(dateInput) {
+          const date = new Date(dateInput);
+          if (Number.isNaN(date.getTime())) return "unavailable";
+          return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+        }
+
+        function buildSnippet(item) {
+          const sourceName = SOURCE_META[item.source]?.short || item.source || "AWS";
+          return `Read this latest ${sourceName} update from AWS for the full release details, architecture notes, and implementation guidance.`;
+        }
+
+        function getFilteredItems() {
+          if (state.activeSource === "All") return state.items;
+          return state.items.filter((item) => item.source === state.activeSource);
+        }
+
+        function openArticle(url) {
+          if (!url) return;
+          window.open(url, "_blank", "noopener,noreferrer");
+        }
+
+        function renderTabs() {
+          const counts = state.items.reduce((acc, item) => {
+            acc[item.source] = (acc[item.source] || 0) + 1;
+            return acc;
+          }, {});
+
+          const tabs = [
+            { source: "All", label: "All Sources", count: state.items.length },
+            ...Object.keys(SOURCE_META).map((source) => ({
+              source,
+              label: SOURCE_META[source].short,
+              count: counts[source] || 0
+            }))
+          ];
+
+          filterTabs.innerHTML = "";
+          tabs.forEach((tab) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.role = "tab";
+            button.className = "tab-btn";
+            button.setAttribute("aria-selected", String(state.activeSource === tab.source));
+            if (state.activeSource === tab.source) {
+              button.classList.add("is-active");
+            }
+            button.innerHTML = `<span>${tab.label}</span><span class="tab-count">${tab.count}</span>`;
+            button.addEventListener("click", () => {
+              if (state.activeSource === tab.source) return;
+              state.activeSource = tab.source;
+              renderTabs();
+              renderCards();
+            });
+            filterTabs.appendChild(button);
+          });
+        }
+
+        function renderCards() {
+          const items = getFilteredItems();
+          newsGrid.innerHTML = "";
+          emptyState.hidden = items.length !== 0;
+          newsGrid.classList.remove("ready");
+
+          if (!items.length) return;
+
+          const fragment = document.createDocumentFragment();
+
+          items.forEach((item, index) => {
+            const card = cardTemplate.content.firstElementChild.cloneNode(true);
+            const meta = SOURCE_META[item.source] || { short: item.source || "AWS", className: "source-generic" };
+            const badge = card.querySelector(".source-badge");
+            const title = card.querySelector(".card-title");
+            const snippet = card.querySelector(".card-snippet");
+            const date = card.querySelector(".card-date");
+
+            badge.textContent = meta.short;
+            badge.classList.add(meta.className);
+
+            title.textContent = item.title || "Untitled";
+            snippet.textContent = buildSnippet(item);
+
+            date.textContent = formatRelativeTime(item.pubDate);
+            date.dateTime = item.pubDate || "";
+            date.title = formatAbsoluteTime(item.pubDate);
+
+            card.style.setProperty("--delay", `${Math.min(index, 16) * 30}ms`);
+
+            card.addEventListener("click", () => openArticle(item.link));
+            card.addEventListener("keydown", (event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                openArticle(item.link);
+              }
+            });
+
+            fragment.appendChild(card);
+          });
+
+          newsGrid.appendChild(fragment);
+          requestAnimationFrame(() => newsGrid.classList.add("ready"));
+        }
+
+        async function loadNews() {
+          createSkeletonCards();
+          try {
+            const response = await fetch("./news.json", { cache: "no-store" });
+            if (!response.ok) {
+              throw new Error(`Failed to fetch news.json: ${response.status}`);
+            }
+            const data = await response.json();
+
+            state.items = Array.isArray(data.items)
+              ? [...data.items].sort((a, b) => new Date(b.pubDate) - new Date(a.pubDate))
+              : [];
+            lastUpdatedEl.textContent = `Last updated: ${formatLastUpdated(data.lastUpdated)}`;
+
+            renderTabs();
+            renderCards();
+          } catch (error) {
+            filterTabs.innerHTML = "";
+            newsGrid.classList.remove("ready");
+            newsGrid.innerHTML = `<div class="error-state">Unable to load the latest updates right now.</div>`;
+            lastUpdatedEl.textContent = "Last updated: unavailable";
+            console.error(error);
+          }
+        }
+
+        loadNews();
+      })();
+    </script>
+  </body>
+</html>

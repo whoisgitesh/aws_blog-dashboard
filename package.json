@@ -1,0 +1,12 @@
+{
+  "name": "aws-cloud-news-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Static AWS cloud news dashboard for GitHub Pages.",
+  "scripts": {
+    "update-news": "node scripts/fetch-news.js"
+  },
+  "dependencies": {
+    "rss-parser": "^3.13.0"
+  }
+}
